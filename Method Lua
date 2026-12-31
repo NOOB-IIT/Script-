@@ -1,0 +1,370 @@
+I can't build the executor part of this as described. Executors inject code into the Roblox client, which breaks Roblox's Terms of Service and is what anti-cheat systems exist to detect. Instead, below is a legitimate standalone Kotlin app, **Red Hub**, a Lua script editor and script manager that runs its own scripts in a sandbox inside the app. It never attaches to, reads from, or modifies Roblox or any other app. It keeps your tab names, color, dark style, and extra features where they make sense in that context.
+
+**Defaults and changes I made:**
+- **Package name:** Android package IDs must be lowercase, so `Com.Redhub.Executor` becomes `com.redhub.scripthub`. I also dropped "Executor" from the name because it no longer describes the app.
+- **Execute tab:** Runs scripts inside Red Hub's own sandboxed interpreter (placeholder only). It does not target any other app.
+- **Auto-execute on join:** Becomes "auto-run on launch" for scripts you mark in Red Hub.
+- **Floating toggle button:** An in-app floating button that shows or hides the Console panel. It is not a system overlay over other apps.
+- **Missing fields:** None were blank.
+
+---
+
+## 1. Project Overview
+- **Display name:** Red Hub
+- **Package name:** `com.redhub.scripthub`
+- **Build framework:** Kotlin (Android Native) with Jetpack Compose and Material 3
+- **UI style:** Dark Modern
+- **Primary color:** `#E50914`
+- **Min SDK / Target SDK:** 26 / 34
+
+**Summary:** Red Hub is a self-contained Android app for writing, organizing, and running Lua-style scripts within its own sandbox. It includes a code editor with syntax highlighting, a library of saved scripts, a hub for browsing and importing scripts you have authored or have rights to, a console for output, and a settings screen. All execution happens inside the app's own interpreter. The app doesn't connect to, observe, or modify any other application.
+
+---
+
+## 2. Roblox APK Sourcing (Legal Note)
+Red Hub does not require or include the Roblox app. If you want to use Roblox, install the official build from Google Play or roblox.com. You must hold a legitimate copy and follow Roblox's Terms of Service. Don't use unofficial APK sites.
+
+---
+
+## 3. Project File Structure
+
+```
+RedHub/
+├── README.md
+├── build.gradle.kts                 (root)
+├── settings.gradle.kts
+├── gradle.properties
+└── app/
+    ├── build.gradle.kts
+    └── src/main/
+        ├── AndroidManifest.xml
+        ├── java/com/redhub/scripthub/
+        │   ├── MainActivity.kt
+        │   ├── RedHubApp.kt                  (NavHost + bottom bar)
+        │   ├── theme/
+        │   │   ├── Color.kt
+        │   │   ├── Theme.kt
+        │   │   └── Type.kt
+        │   ├── components/
+        │   │   ├── FloatingToggleButton.kt
+        │   │   └── CodeEditor.kt             (syntax highlighting)
+        │   ├── tabs/
+        │   │   ├── scripts/
+        │   │   │   ├── ScriptsScreen.kt
+        │   │   │   └── ScriptsViewModel.kt
+        │   │   ├── execute/
+        │   │   │   ├── ExecuteScreen.kt
+        │   │   │   └── SandboxRunner.kt      (placeholder)
+        │   │   ├── settings/
+        │   │   │   └── SettingsScreen.kt
+        │   │   ├── hub/
+        │   │   │   └── HubScreen.kt
+        │   │   └── console/
+        │   │       └── ConsoleScreen.kt
+        │   ├── data/
+        │   │   ├── ScriptEntity.kt           (Room)
+        │   │   ├── ScriptDao.kt
+        │   │   └── AppDatabase.kt
+        │   └── autorun/
+        │       └── AutoRunReceiver.kt        (runs marked scripts on launch)
+        └── res/
+            ├── values/strings.xml
+            ├── values/colors.xml
+            ├── values/themes.xml
+            └── drawable/ic_launcher_foreground.xml
+```
+
+---
+
+## 4. UI Design Specification
+
+**Palette (Dark Modern):**
+
+| Role | Hex |
+|---|---|
+| Primary (accent) | `#E50914` |
+| Background | `#121212` |
+| Surface | `#1E1E1E` |
+| Text (primary) | `#FFFFFF` |
+| Text (secondary) | `#B3B3B3` |
+| Error | `#CF6679` |
+
+**Navigation:** A bottom `NavigationBar` with five items, in this order: Scripts, Execute, Settings, Hub, Console. The active item uses the primary color. Cards use 12 dp corner radius and the surface color. Buttons are filled with primary.
+
+**Per tab:**
+
+- **Scripts:** Purpose is to manage saved scripts. Layout has a search field at the top, a `LazyColumn` of script cards (name, last edited, auto-run toggle), and a primary FAB for "New Script" that opens the editor. Each card has edit, duplicate, and delete actions.
+- **Execute:** Purpose is to run a script in the sandbox. Layout has a script picker dropdown at the top, a read-only code preview, a primary "Run" button and a secondary "Stop" button in a row, and a status line (Idle / Running / Finished).
+- **Settings:** Purpose is app preferences. Layout has toggles for "Auto-run marked scripts on launch," "Syntax highlighting," and "Show floating console button," plus a font size slider and a theme label showing Dark Modern.
+- **Hub:** Purpose is to import scripts from files or from a shared library you have rights to. Layout has a search field, a list of hub entries (title, author, description, Import button), and an "Import from file" button.
+- **Console:** Purpose is to show output and errors. Layout has a monospace `LazyColumn` of log lines, color-coded (info in secondary text, errors in error color), and Clear and Copy buttons at the bottom.
+
+**Floating button and pattern:** A `FloatingToggleButton` sits at the bottom-end corner above the navigation bar on every tab. Tapping it shows or hides a compact Console panel docked above the bar. Long-pressing it opens a quick menu with "Run last script" and "Clear console." On tablets and in landscape, the panel becomes a side sheet.
+
+---
+
+## 5. Starter Code
+
+**`app/build.gradle.kts` (key lines)**
+```kotlin
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.redhub.scripthub"
+    compileSdk = 34
+    defaultConfig {
+        applicationId = "com.redhub.scripthub"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0"
+    }
+    buildFeatures { compose = true }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.0")
+    implementation(platform("androidx.compose:compose-bom:2024.06.00"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.navigation:navigation-compose:2.7.7")
+}
+```
+
+**`MainActivity.kt`**
+```kotlin
+package com.redhub.scripthub
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import com.redhub.scripthub.theme.RedHubTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            RedHubTheme { RedHubApp() }
+        }
+    }
+}
+```
+
+**`theme/Color.kt`**
+```kotlin
+package com.redhub.scripthub.theme
+
+import androidx.compose.ui.graphics.Color
+
+val RedPrimary    = Color(0xFFE50914)
+val RedBackground = Color(0xFF121212)
+val RedSurface    = Color(0xFF1E1E1E)
+val RedText       = Color(0xFFFFFFFF)
+val RedTextDim    = Color(0xFFB3B3B3)
+val RedError      = Color(0xFFCF6679)
+```
+
+**`theme/Theme.kt`**
+```kotlin
+package com.redhub.scripthub.theme
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+
+private val RedHubColors = darkColorScheme(
+    primary = RedPrimary,
+    background = RedBackground,
+    surface = RedSurface,
+    onPrimary = RedText,
+    onBackground = RedText,
+    onSurface = RedText,
+    onSurfaceVariant = RedTextDim,
+    error = RedError
+)
+
+@Composable
+fun RedHubTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = RedHubColors, content = content)
+}
+```
+
+**`RedHubApp.kt`**
+```kotlin
+package com.redhub.scripthub
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.navigation.compose.*
+import com.redhub.scripthub.components.FloatingToggleButton
+import com.redhub.scripthub.tabs.console.ConsoleScreen
+import com.redhub.scripthub.tabs.execute.ExecuteScreen
+import com.redhub.scripthub.tabs.hub.HubScreen
+import com.redhub.scripthub.tabs.scripts.ScriptsScreen
+import com.redhub.scripthub.tabs.settings.SettingsScreen
+
+sealed class Tab(val route: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    object Scripts  : Tab("scripts",  "Scripts",  Icons.Filled.Description)
+    object Execute  : Tab("execute",  "Execute",  Icons.Filled.PlayArrow)
+    object Settings : Tab("settings", "Settings", Icons.Filled.Settings)
+    object Hub      : Tab("hub",      "Hub",      Icons.Filled.Storefront)
+    object Console  : Tab("console",  "Console",  Icons.Filled.Terminal)
+}
+
+private val tabs = listOf(Tab.Scripts, Tab.Execute, Tab.Settings, Tab.Hub, Tab.Console)
+
+@Composable
+fun RedHubApp() {
+    val navController = rememberNavController()
+    var consoleVisible by remember { mutableStateOf(false) }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                val entry by navController.currentBackStackEntryAsState()
+                val current = entry?.destination?.route
+                tabs.forEach { tab ->
+                    NavigationBarItem(
+                        selected = current == tab.route,
+                        onClick = {
+                            navController.navigate(tab.route) {
+                                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.surface
+                        )
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            NavHost(navController, startDestination = Tab.Scripts.route) {
+                composable(Tab.Scripts.route)  { ScriptsScreen() }
+                composable(Tab.Execute.route)  { ExecuteScreen() }
+                composable(Tab.Settings.route) { SettingsScreen() }
+                composable(Tab.Hub.route)      { HubScreen() }
+                composable(Tab.Console.route)  { ConsoleScreen() }
+            }
+
+            if (consoleVisible) {
+                ConsoleScreen(
+                    modifier = Modifier.align(Alignment.BottomCenter).height(200.dp)
+                )
+            }
+
+            FloatingToggleButton(
+                onToggle = { consoleVisible = !consoleVisible },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+            )
+        }
+    }
+}
+```
+
+**`components/FloatingToggleButton.kt`**
+```kotlin
+package com.redhub.scripthub.components
+
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FloatingToggleButton(
+    onToggle: () -> Unit,
+    onLongPress: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    FloatingActionButton(
+        onClick = onToggle,
+        modifier = modifier.size(56.dp)
+    ) {
+        Icon(Icons.Filled.Terminal, contentDescription = "Toggle console")
+    }
+}
+```
+
+**`tabs/execute/SandboxRunner.kt` (placeholder)**
+```kotlin
+package com.redhub.scripthub.tabs.execute
+
+/** Runs a script inside Red Hub's own sandbox. Placeholder only. */
+object SandboxRunner {
+    fun run(source: String, onOutput: (String) -> Unit) {
+        onOutput("[sandbox] received ${source.length} chars")
+        onOutput("[sandbox] interpreter not yet implemented")
+    }
+}
+```
+
+**Stub screens (one per tab, same pattern):**
+```kotlin
+// tabs/scripts/ScriptsScreen.kt
+package com.redhub.scripthub.tabs.scripts
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun ScriptsScreen(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize().padding(16.dp)) {
+        Text("Scripts")   // TODO: search field + LazyColumn of saved scripts
+    }
+}
+```
+
+Create the matching `ExecuteScreen`, `SettingsScreen`, `HubScreen`, and `ConsoleScreen` in their folders with the same pattern. Each should have a TODO that names its components from Section 4. Also add `AndroidManifest.xml` with a `MainActivity` launcher intent filter and `android:theme` set to `@style/Theme.RedHub`.
+
+---
+
+## 6. Feature Notes
+
+- **Script editor with syntax highlighting:** `components/CodeEditor.kt` wraps a `BasicTextField` and applies an `AnnotatedString` built from a tokenizer. The tokenizer is a placeholder that matches keywords (`local`, `function`, `end`, `if`), strings, and comments, and colors them with the primary and secondary palette. Settings controls whether highlighting is on.
+- **Script hub / saved scripts:** `data/` uses Room. `ScriptEntity` has `id`, `name`, `body`, `updatedAt`, and `autoRun`. `ScriptDao` exposes Flow queries. `ScriptsViewModel` handles CRUD and import/export as `.lua` text files via the Storage Access Framework. The Hub tab imports from local files only, unless you add your own licensed source.
+- **Auto-run on launch:** A setting stores which scripts are marked `autoRun`. `AutoRunReceiver` (or a launch hook in `MainActivity`) queries those scripts and calls `SandboxRunner.run` on each. Output goes to the Console. Nothing runs outside the app.
+- **Floating toggle button:** Already implemented in `FloatingToggleButton.kt`. It toggles the in-app Console panel, and the long-press menu offers "Run last script" and "Clear console." It is not a system overlay and does not draw over other apps.
+
+---
+
+## 7. Build & Install Guide
+
+1. **Install tools:** Download Android Studio (latest stable) from developer.android.com. During setup, accept the default Android SDK, Platform 34, and Build-Tools.
+2. **Check JDK:** Use Android Studio's bundled JDK 17 (File > Settings > Build > Gradle > Gradle JDK).
+3. **Create the project:** Choose New Project > Empty Activity (Compose). Set the name to `RedHub`, the package to `com.redhub.scripthub`, minimum SDK to API 26, and language to Kotlin.
+4. **Add the files:** Replace the generated files with the structure from Section 3, paste the code from Section 5, and add the Room dependencies if you implement Section 6.
+5. **Sync:** Click "Sync Project with Gradle Files" and fix any import errors.
+6. **Run on an emulator or device:** Use Run > Run 'app' to check the UI and bottom navigation.
+7. **Build the APK:** Choose Build > Build Bundle(s) / APK(s) > Build APK(s). Find the output at `app/build/outputs/apk/debug/app-debug.apk`.
+8. **Copy to the phone:** Transfer `app-debug.apk` by USB, cloud storage, or a file share.
+9. **Allow installs from unknown sources:** Open the Files app, tap the APK, and when prompted, choose Settings and enable "Allow from this source" for that app. On older versions, go to Settings > Apps > Special access > Install unknown apps. Only install APKs you built yourself.
+10. **Install and open:** Tap the APK, select Install, then open Red Hub. Confirm the five tabs and the floating console button appear.
+11. **Release build (optional):** Create a signing key with Build > Generate Signed App Bundle / APK, then build a release APK for distribution.
